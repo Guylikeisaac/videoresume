@@ -24,8 +24,12 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
   });
 }
 
-export const loadDraft = () => run<Draft | undefined>('readonly', (s) => s.get('draft'));
-export const saveDraft = (d: Draft) => run<void>('readwrite', (s) => s.put(d, 'draft'));
-export const loadFinished = () => run<FinishedVideo | undefined>('readonly', (s) => s.get('finished'));
-export const saveFinished = (v: FinishedVideo) => run<void>('readwrite', (s) => s.put(v, 'finished'));
-export const clearAll = () => run<void>('readwrite', (s) => s.clear());
+/** Each profile keeps its own video. The first one has no prefix, so videos saved earlier are still found. */
+let owner = '';
+export const setOwner = (slug: string) => { owner = slug === 'kushagra' ? '' : slug + ':'; };
+
+export const loadDraft = () => run<Draft | undefined>('readonly', (s) => s.get(owner + 'draft'));
+export const saveDraft = (d: Draft) => run<void>('readwrite', (s) => s.put(d, owner + 'draft'));
+export const loadFinished = () => run<FinishedVideo | undefined>('readonly', (s) => s.get(owner + 'finished'));
+export const saveFinished = (v: FinishedVideo) => run<void>('readwrite', (s) => s.put(v, owner + 'finished'));
+export const clearAll = () => run<void>('readwrite', (s) => { s.delete(owner + 'finished'); return s.delete(owner + 'draft'); });

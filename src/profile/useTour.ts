@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Chapter } from '../video-resume';
-import { PHRASES } from './data';
 
 export const domId = (focus: string) => 'p-' + focus.replace(':', '-');
 
 /** Keeps the page in step with the video: scrolls to the part being talked about and says what to light up. */
-export function useTour() {
+export function useTour(phrases: Record<string, number>) {
   const [cue, setCue] = useState<Chapter | null>(null);
   const [step, setStep] = useState(0);
   const [following, setFollowing] = useState(true);
@@ -60,11 +59,11 @@ export function useTour() {
   const onCue = useCallback((c: Chapter | null) => { setCue(c); setStep(0); if (!c) setFollowing(true); }, []);
   const onTick = useCallback((p: number) => {
     tabs.current?.style.setProperty('--p', String(p));
-    const n = (focus && PHRASES[focus]) || 1;
+    const n = (focus && phrases[focus]) || 1;
     // Real moments when the speaker marked them, otherwise spread evenly.
     const marks = cue?.cues, t = cue ? p * (cue.end - cue.start) : 0;
     setStep(Math.min(n - 1, marks && marks.length > 1 ? Math.max(0, marks.filter((m) => m <= t).length - 1) : Math.floor(p * n)));
-  }, [cue, focus]);
+  }, [cue, focus, phrases]);
 
   return { tabs, focus, step, following, lit: !!focus && following, follow: () => setFollowing(true), onCue, onTick, reveal };
 }

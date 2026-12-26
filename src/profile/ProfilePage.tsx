@@ -1,29 +1,25 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck, Bell, Bookmark, BriefcaseBusiness, Camera, ChevronDown, ChevronRight, CircleCheck, Copy, Ellipsis, ExternalLink, FileText, Globe, GraduationCap, Heart, House, Mail, MapPin, MessageCircle, MessageCircleQuestion, MessageSquare, PanelLeftOpen, Pencil, Play, RefreshCw, Search, Settings, Share2, Sparkles, Star, Sun, Trash2, UserRound, UsersRound, Video,
 } from 'lucide-react';
-import { ResumePlayer, VideoResumeStudio, chaptersOf, clearAll, markPhrases, loadDraft, loadFinished, saveFinished, type FinishedVideo, type PlayerHandle } from '../video-resume';
-import { ABOUT, DEGREE, GUIDE, POSTS, PROJECTS, ROLES, SKILLS, SUMMARY } from './data';
+import { ResumePlayer, VideoResumeStudio, chaptersOf, clearAll, loadDraft, loadFinished, saveFinished, type FinishedVideo, type PlayerHandle } from '../video-resume';
+import { markPhrases, phraseCounts, type ProfileData } from './types';
 import { domId, useTour } from './useTour';
-import avatar from './avatar.png';
-import edflics from './edflics.png';
-import inditech from './inditech.png';
 
 const TABS = [['about', 'About', UserRound], ['skills', 'Skills', Sparkles], ['posts', 'Posts', MessageSquare], ['experience', 'Experience', BriefcaseBusiness], ['proof', 'Proof of Work', Star], ['education', 'Education', GraduationCap], ['social', 'Social', Globe]] as const;
-const LOGOS: Record<string, string> = { inditech, edflics };
-const PROFILE = { name: 'Kushagra', role: 'Product Manager' };
 
-export function ProfilePage() {
+export function ProfilePage({ person: me }: { person: ProfileData }) {
   const [open, setOpen] = useState(false);
   const [upload, setUpload] = useState<File | null>(null);
   const [video, setVideo] = useState<FinishedVideo | null>(null);
   const [hasDraft, setHasDraft] = useState(false);
   const [url, setUrl] = useState<{ video: string; poster?: string }>();
   const [note, setNote] = useState('');
-  const [tab, setTab] = useState('about');
+  const tabs = TABS.filter(([id]) => (id === 'about' ? me.about : id === 'social' ? me.social : true));
+  const [tab, setTab] = useState<string>(tabs[0][0]);
   const [watch, setWatch] = useState<{ origin?: DOMRect } | null>(null);
   const player = useRef<PlayerHandle>(null);
-  const tour = useTour();
+  const tour = useTour(useMemo(() => phraseCounts(me), [me]));
   const intro = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
 
@@ -82,11 +78,20 @@ export function ProfilePage() {
   const isAudio = video?.blob.type.startsWith('audio/');
 
   const section = tour.focus?.split(':')[0];
-  useEffect(() => { if (section) setTab(section); }, [section]);
+  const onTab = tabs.some(([id]) => id === section);
+  useEffect(() => { if (section && onTab) setTab(section); }, [section, onTab]);
   /** Props for a profile section, and for one entry inside it. */
   const block = (id: string) => ({ id: domId(id), 'data-lit': (tour.lit && section === id) || undefined, 'data-narrow': (tour.lit && section === id && tour.focus!.includes(':')) || undefined });
   const entry = (id: string) => ({ id: domId(id), 'data-lit': (tour.lit && tour.focus === id) || undefined });
   const step = (id: string) => (tour.lit && tour.focus === id ? tour.step : -1);
+
+  const make = (
+        <button className="make" onClick={() => start()}>
+          <span className="mini" aria-hidden="true"><i /><Video size={17} /></span>
+          <span><strong>{label}</strong><small>{hasDraft ? 'Your clips are saved on this device' : `${me.guide.questions.length} questions from your own profile, 15 seconds each.`}</small></span>
+          <em>{hasDraft ? 'Open' : 'Start'}</em>
+        </button>
+  );
 
   return (
     <div className="app">
@@ -100,100 +105,109 @@ export function ProfilePage() {
         <label className="search"><Search size={16} aria-hidden /><input placeholder="Search posts, jobs, candidates..." aria-label="Search" /><kbd>⌘ K</kbd></label>
         <div className="top-right">
           <button aria-label="Help"><MessageCircleQuestion size={19} /></button><button aria-label="Notifications" className="dot"><Bell size={19} /></button><button aria-label="Theme"><Sun size={19} /></button>
-          <button aria-label="Account" className="me"><img src={avatar} alt="" /><ChevronDown size={14} /></button>
+          <button aria-label="Account" className="me"><img src={me.avatar} alt="" /><ChevronDown size={14} /></button>
         </div>
       </header>
 
       <main className="page" data-tour={tour.lit || undefined} data-watching={!!watch || undefined}>
         <div className="col">
-          <section className="card hero">
-            <div className="banner" role="img" aria-label="Banner: No one knows what they’re doing.">
-              <p><mark>No one</mark> knows<br />what they’re doing.<Spark /></p>
+          <section className="card hero" {...block('hero')}>
+            <div className="banner" data-image={!!me.banner || undefined} role="img" aria-label={me.banner ? 'Banner: Earth at night from space' : 'Banner: No one knows what they’re doing.'}>
+              {me.banner ? <img src={me.banner} alt="" /> : <p><mark>No one</mark> knows<br />what they’re doing.<Spark /></p>}
               <div className="banner-actions"><button><Camera size={15} aria-hidden />Change Banner</button><button><Share2 size={15} aria-hidden />Share Profile</button></div>
             </div>
             <div className="who">
-              <img className="avatar" src={avatar} alt="Kushagra" />
+              <img className="avatar" src={me.avatar} alt={me.name} />
               <div className="who-actions">
                 {video && !isAudio && <button className="watch" onClick={(e) => play(e.currentTarget)}><Play size={15} fill="currentColor" aria-hidden />Video resume</button>}
                 <button className="edit" aria-label="Edit Profile"><Pencil size={15} aria-hidden />Edit Profile</button>
               </div>
-              <h1>Kushagra <Verified /></h1>
-              <p className="meta"><span>Product Manager</span><i /><b>@kushagra-chaudhary-1</b><i /><b><MapPin size={14} aria-hidden /> Bengaluru, Karnataka</b></p>
-              <p className="counts"><strong>10</strong> Connections <i /> <strong>4</strong> Followers</p>
+              <h1>{me.name} <Verified />{me.hiring && <span className="hiring"><BriefcaseBusiness size={14} aria-hidden />Hiring</span>}</h1>
+              <p className="meta"><span>{me.role}</span><i /><b>@{me.handle}</b><i /><b><MapPin size={14} aria-hidden /> {me.place}</b></p>
+              <p className="counts"><strong>{me.connections}</strong> Connections <i /> <strong>{me.followers}</strong> Followers</p>
             </div>
           </section>
 
-          <nav className="card tabs" aria-label="Profile sections" ref={tour.tabs} data-tour={!!tour.focus || undefined}>
-            {TABS.map(([id, n, I]) => <button key={id} aria-current={id === (section ?? tab) ? 'true' : undefined} onClick={() => openTab(id)}><I size={16} aria-hidden />{n}</button>)}
+          <nav className="card tabs" aria-label="Profile sections" ref={tour.tabs} data-tour={onTab || undefined}>
+            {tabs.map(([id, n, I]) => <button key={id} aria-current={id === (section ?? tab) ? 'true' : undefined} onClick={() => openTab(id)}><I size={16} aria-hidden />{n}</button>)}
           </nav>
 
-          <section className="card block" {...block('about')}>
-            <div className="card-head"><UserRound size={19} aria-hidden /><h2>About Me</h2><button aria-label="Edit about me"><Pencil size={17} /></button></div>
-            <p className="about"><Phrases text={ABOUT} step={step('about')} /></p>
-            <button className="make" onClick={() => start()}>
-              <span className="mini" aria-hidden="true"><i /><Video size={17} /></span>
-              <span><strong>{label}</strong><small>{hasDraft ? 'Your clips are saved on this device' : `${GUIDE.questions.length} questions from your own profile, 15 seconds each.`}</small></span>
-              <em>{hasDraft ? 'Open' : 'Start'}</em>
-            </button>
-          </section>
+          {me.about ? (
+            <section className="card block" {...block('about')}>
+              <div className="card-head"><UserRound size={19} aria-hidden /><h2>About Me</h2><button aria-label="Edit about me"><Pencil size={17} /></button></div>
+              <p className="about"><Phrases text={me.about} step={step('about')} /></p>
+              {make}
+            </section>
+          ) : make}
 
           <section className="card block" {...block('skills')}>
-            <div className="card-head"><Sparkles size={19} aria-hidden /><h2>Skills</h2><code>28 total</code><button aria-label="Edit skills"><Pencil size={17} /></button></div>
-            <ul className="chips">{SKILLS.map((s, i) => <li key={s} data-s={state(i, step('skills'))}>{s}</li>)}<li className="more">+24 more</li></ul>
+            <div className="card-head"><Sparkles size={19} aria-hidden /><h2>Skills</h2><code>{me.skillCount} total</code><button aria-label="Edit skills"><Pencil size={17} /></button></div>
+            <ul className="chips">{me.skills.map((s, i) => <li key={s} data-s={state(i, step('skills'))}>{s}</li>)}<li className="more">+{me.skillCount - me.skills.length} more</li></ul>
           </section>
 
           <section className="block open" {...block('posts')}>
-            <div className="card-head"><MessageSquare size={19} aria-hidden /><h2>Posts</h2><code>6 posts</code><button className="all">All posts<ChevronRight size={15} aria-hidden /></button></div>
-            {POSTS.map((p) => (
-              <article className="card post" key={p.when}>
-                <header><img src={avatar} alt="" /><p><strong>Kushagra</strong> <Verified /> <span>@kushagra-chaudhary-1</span><i /><span>{p.when}</span><small>Product Manager</small></p><button aria-label="More"><Ellipsis size={18} /></button></header>
-                <p>{p.text}</p>
-                <footer><button aria-label="0 comments"><MessageCircle size={18} aria-hidden />0</button><button className="liked" aria-label={`${p.likes} likes`}><Heart size={18} fill="currentColor" aria-hidden />{p.likes}</button><button aria-label="0 saves"><Bookmark size={18} aria-hidden />0</button><button aria-label="Share"><Share2 size={18} aria-hidden /></button></footer>
+            <div className="card-head"><MessageSquare size={19} aria-hidden /><h2>Posts</h2><code>{me.postCount} posts</code><button className="all">All posts<ChevronRight size={15} aria-hidden /></button></div>
+            {me.posts.map((p) => (
+              <article className="card post entry" key={p.id} {...entry('posts:' + p.id)}>
+                <header><img src={me.avatar} alt="" /><p><strong>{me.name}</strong> <Verified /> <span>@{me.handle}</span><i /><span>{p.when}</span><small>{me.role}</small></p><button aria-label="More"><Ellipsis size={18} /></button></header>
+                <p>{p.text.includes('[[') ? <Phrases text={p.text} step={step('posts:' + p.id)} /> : p.text}</p>
+                {p.more && <button className="show-more">show more...</button>}
+                <footer><button aria-label={`${p.comments ?? 0} comments`}><MessageCircle size={18} aria-hidden />{p.comments ?? 0}</button><button className="liked" aria-label={`${p.likes} likes`}><Heart size={18} fill="currentColor" aria-hidden />{p.likes}</button><button aria-label="0 saves"><Bookmark size={18} aria-hidden />0</button><button aria-label="Share"><Share2 size={18} aria-hidden /></button></footer>
               </article>
             ))}
-            <button className="card show-all">Show all 6 posts<ChevronRight size={16} aria-hidden /></button>
+            <button className="card show-all">Show all {me.postCount} posts<ChevronRight size={16} aria-hidden /></button>
           </section>
 
           <section className="card block" {...block('experience')}>
-            <div className="card-head"><BriefcaseBusiness size={19} aria-hidden /><h2>Work Experience</h2><code>3 roles</code><button aria-label="Edit work experience"><Pencil size={17} /></button></div>
+            <div className="card-head"><BriefcaseBusiness size={19} aria-hidden /><h2>Work Experience</h2><code>{me.roles.length} roles</code><button aria-label="Edit work experience"><Pencil size={17} /></button></div>
             <ol className="roles">
-              {ROLES.map((r) => (
+              {me.roles.map((r) => (
                 <li key={r.id} className="entry" {...entry('experience:' + r.id)}>
-                  <span className="org">{LOGOS[r.id] ? <img src={LOGOS[r.id]} alt="" /> : <Mark />}</span>
-                  <div><h3>{r.title}</h3><code>{r.dates}</code><p className="at">{r.org}<i /><span>Hybrid</span></p><p><Phrases text={r.text} step={step('experience:' + r.id)} /></p></div>
+                  <span className="org" style={r.tile && { background: r.tile[1] }}>{r.logo ? <img src={r.logo} alt="" /> : r.tile ? r.tile[0] : <Mark />}</span>
+                  <div><h3>{r.title}</h3><code>{r.dates}</code><p className="at">{r.org}{r.place && <><i /><span>{r.place}</span></>}<i /><span>Hybrid</span></p>{r.text && <p><Phrases text={r.text} step={step('experience:' + r.id)} /></p>}</div>
                 </li>
               ))}
             </ol>
           </section>
 
           <section className="block open" {...block('proof')}>
-            <div className="card-head"><Star size={19} aria-hidden /><h2>Proof of Work</h2><code>3 total</code><button aria-label="Edit proof of work"><Pencil size={17} /></button></div>
-            {PROJECTS.map((p) => (
+            <div className="card-head"><Star size={19} aria-hidden /><h2>Proof of Work</h2><code>{me.projects.length} total</code><button aria-label="Edit proof of work"><Pencil size={17} /></button></div>
+            {me.projects.map((p) => (
               <article key={p.id} className="card project entry" {...entry('proof:' + p.id)}>
-                <h3>{p.title}</h3><p><Phrases text={p.text} step={step('proof:' + p.id)} /></p>{p.tech && <p>{p.tech}</p>}
+                {p.dates && <code>{p.dates}</code>}<h3>{p.title}</h3><p><Phrases text={p.text} step={step('proof:' + p.id)} /></p>{p.tech && <p>{p.tech}</p>}
+                {p.image && <img src={p.image.src} alt={p.image.alt} />}
                 <button><Globe size={15} aria-hidden />Live Demo<ExternalLink size={14} aria-hidden /></button>
               </article>
             ))}
           </section>
 
           <section className="card block" {...block('education')}>
-            <div className="card-head"><GraduationCap size={19} aria-hidden /><h2>Education</h2><code>1 total</code><button className="verify"><BadgeCheck size={16} aria-hidden />Verify</button><button aria-label="Edit education"><Pencil size={17} /></button></div>
-            <ol className="roles"><li>
-              <span className="org school"><GraduationCap size={20} aria-hidden /></span>
-              <div><h3><Phrases text={DEGREE} step={step('education')} /></h3><code>2023–2027</code><p className="at">Bennett University<i /><span>2027</span></p><p>Status: 2027</p></div>
-            </li></ol>
+            <div className="card-head"><GraduationCap size={19} aria-hidden /><h2>Education</h2><code>{me.education.length} total</code><button className="verify"><BadgeCheck size={16} aria-hidden />Verify</button><button aria-label="Edit education"><Pencil size={17} /></button></div>
+            <ol className="roles">
+              {me.education.map((e) => (
+                <li key={e.title}>
+                  <span className="org school"><GraduationCap size={20} aria-hidden /></span>
+                  <div><h3>{e.title.includes('[[') ? <Phrases text={e.title} step={step('education')} /> : e.title}</h3><code>{e.dates}</code>{e.school && <p className="at">{e.school}{e.year && <><i /><span>{e.year}</span></>}</p>}{e.note && <p>{e.note}</p>}</div>
+                </li>
+              ))}
+            </ol>
           </section>
 
-          <section className="card block" {...block('social')}>
-            <div className="card-head"><Globe size={19} aria-hidden /><h2>Social &amp; Connect</h2><button aria-label="Edit social links"><Pencil size={17} /></button></div>
-            <div className="links"><button aria-label="GitHub"><GitHub /></button><button aria-label="LinkedIn"><LinkedIn /></button><button aria-label="Email"><Mail size={25} strokeWidth={1.7} /></button></div>
-          </section>
+          {me.social && (
+            <section className="card block" {...block('social')}>
+              <div className="card-head"><Globe size={19} aria-hidden /><h2>Social &amp; Connect</h2><button aria-label="Edit social links"><Pencil size={17} /></button></div>
+              <div className="links"><button aria-label="GitHub"><GitHub /></button><button aria-label="LinkedIn"><LinkedIn /></button><button aria-label="Email"><Mail size={25} strokeWidth={1.7} /></button></div>
+            </section>
+          )}
         </div>
 
         <div className="col right">
-          <section className="card">
+          <section className="card" {...(me.about ? {} : block('about'))}>
             <div className="card-head small"><span className="tint"><Sparkles size={16} aria-hidden /></span><h2>AI Profile Summary</h2><button><RefreshCw size={14} aria-hidden />Generate</button><button><Copy size={14} aria-hidden />Copy</button></div>
-            <ul className="summary">{SUMMARY.map(([a, b]) => <li key={a}><strong>{a}</strong> {b}</li>)}</ul>
+            <ul className="summary">{me.summary.map(([a, b], i) => (
+              // Phrases are numbered across the whole list.
+              <li key={a}><strong>{a}</strong> {b.includes('[[') ? <Phrases text={b} step={me.about ? -1 : step('about')} from={me.summary.slice(0, i).join().split('[[').length - 1} /> : b}</li>
+            ))}</ul>
           </section>
 
           <section className="card" ref={intro}>
@@ -221,16 +235,18 @@ export function ProfilePage() {
             {note && <p className="note" role="alert">{note}</p>}
           </section>
 
-          <section className="card">
-            <div className="card-head line"><FileText size={19} aria-hidden /><h2>Resume</h2><span className="ok"><CircleCheck size={16} aria-hidden />Uploaded</span></div>
-            <div className="file"><span className="tint"><FileText size={18} aria-hidden /></span><p><strong>apmintern.pdf</strong><small>Uploaded on Nov 3, 2026</small></p></div>
-          </section>
+          {me.resume && (
+            <section className="card">
+              <div className="card-head line"><FileText size={19} aria-hidden /><h2>Resume</h2><span className="ok"><CircleCheck size={16} aria-hidden />Uploaded</span></div>
+              <div className="file"><span className="tint"><FileText size={18} aria-hidden /></span><p><strong>{me.resume.file}</strong><small>Uploaded on {me.resume.date}</small></p></div>
+            </section>
+          )}
         </div>
       </main>
 
-      {open && <VideoResumeStudio profile={PROFILE} guide={GUIDE} upload={upload} target={() => intro.current} onSave={save}
+      {open && <VideoResumeStudio profile={me} guide={me.guide} upload={upload} target={() => intro.current} onSave={save}
         onClose={() => { setOpen(false); setTimeout(() => { refresh(); opener.current?.focus({ preventScroll: true }); }, 150); }} />}
-      {watch && video && url && <ResumePlayer ref={player} profile={PROFILE} video={video} src={url.video} poster={url.poster} origin={watch.origin}
+      {watch && video && url && <ResumePlayer ref={player} profile={me} video={video} src={url.video} poster={url.poster} origin={watch.origin}
         detached={!tour.following} onFollow={tour.follow} onCue={tour.onCue} onTick={tour.onTick} onClose={stop} />}
     </div>
   );
@@ -240,8 +256,8 @@ const length = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)
 const state = (i: number, step: number) => (step < 0 || i > step ? undefined : i === step ? 'now' : 'done');
 
 /** Text whose [[phrases]] get selected one by one, like someone dragging a cursor over them. */
-function Phrases({ text, step }: { text: string; step: number }) {
-  return markPhrases(text).split(/\[\[|\]\]/).map((t, i) => (i % 2 ? <span key={i} className="sel" data-s={state((i - 1) / 2, step)}>{t}</span> : t));
+function Phrases({ text, step, from = 0 }: { text: string; step: number; from?: number }) {
+  return markPhrases(text).split(/\[\[|\]\]/).map((t, i) => (i % 2 ? <span key={i} className="sel" data-s={state(from + (i - 1) / 2, step)}>{t}</span> : t));
 }
 
 const Mark = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L21 21L12 16.5L3 21Z" fill="currentColor" /></svg>;
