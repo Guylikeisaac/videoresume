@@ -1,0 +1,56 @@
+/* The finished video: full screen in the phone, or a circle beside the profile. */
+.rp { z-index: 40; --in: calc(3px + var(--pw) * .02); --lw: calc(var(--pw) - 2 * var(--in)); --top: calc(50dvh - var(--ph) / 2);
+  --d: clamp(168px, 14.5vw, 216px); --gap: 30px; --bar: 44px; --morph: cubic-bezier(.3, .9, .25, 1); }
+.rp[data-mode=mini] { pointer-events: none; } .rp[data-mode=mini] :is(button, .rp-lens) { pointer-events: auto; }
+.rp-back { position: absolute; inset: 0; background: rgba(5, 5, 7, .98); animation: vr-fade .4s both; transition: opacity .5s, visibility .5s; }
+.rp-chrome { transition: opacity .3s; animation: vr-fade .45s .18s both; }
+.rp-body { position: absolute; width: var(--pw); height: var(--ph); left: calc(50% - var(--pw) / 2); top: var(--top); --r: calc(var(--pw) * .148); }
+.rp-island { position: absolute; z-index: 3; left: 50%; top: calc(var(--top) + var(--in) + 11px); width: calc(var(--lw) * .29); height: 28px; margin-left: calc(var(--lw) * -.145); border-radius: 20px; background: #000; }
+.rp[data-mode=mini] :is(.rp-back, .rp-body) { opacity: 0; visibility: hidden; animation: none; }
+
+.rp-lens { position: fixed; z-index: 2; overflow: hidden; background: #000; left: calc(50% - var(--lw) / 2); top: calc(var(--top) + var(--in)); width: var(--lw); height: calc(var(--lw) * 16 / 9);
+  border-radius: calc(var(--pw) * .128 - 3px) calc(var(--pw) * .128 - 3px) 18px 18px; }
+.rp-lens video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; transition: left .68s var(--morph), top .68s var(--morph), width .68s var(--morph), height .68s var(--morph); }
+[data-mode=mini] .rp-lens { left: calc(100vw - var(--gap) - var(--d)); top: calc(100dvh - var(--gap) - var(--bar) - 16px - var(--d)); width: var(--d); height: var(--d); border-radius: 50%; box-shadow: 0 18px 44px -8px #000; }
+.rp-tap { position: absolute; inset: 0; width: 100%; height: 100%; display: grid; place-items: center; border-radius: inherit; }
+.rp .rp-tap:focus-visible { outline-offset: -5px; }
+.rp-tap span { width: 66px; height: 66px; border-radius: 50%; display: grid; place-items: center; background: #0b0b0dcc; color: #fff; opacity: 0; transform: scale(.86); transition: opacity .2s, transform .3s var(--out); }
+.rp-tap[data-show] span, [data-mode=mini] .rp-tap:hover span { opacity: 1; transform: none; }
+[data-mode=mini] .rp-tap span { width: 54px; height: 54px; }
+
+/* full screen */
+.rp-dock { position: absolute; z-index: 3; left: calc(50% - var(--lw) / 2); width: var(--lw); top: calc(var(--top) + var(--in) + var(--lw) * 16 / 9); height: calc(var(--ph) - 2 * var(--in) - var(--lw) * 16 / 9); padding: 0 18px 8px; display: flex; flex-direction: column; justify-content: center; gap: 4px; animation: vr-fade .4s .3s both; }
+.rp-row { display: flex; align-items: center; gap: 2px; } .rp-row time { white-space: nowrap; margin-left: 8px; font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rp-dock { container-type: inline-size; } .rp-icon { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 11px; } .rp-icon:first-child { margin-left: -10px; } .rp-icon:hover { background: var(--raise-2); }
+.rp .rp-along { display: none; margin-left: auto; padding: 0 14px; }
+.rp-range { appearance: none; width: 100%; height: 24px; margin: 0; background: none; cursor: pointer; }
+.rp-range::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: linear-gradient(90deg, #f5f5f5 calc(var(--t, 0) * 100%), #3b3b40 0); }
+.rp-range::-moz-range-track { height: 4px; border-radius: 4px; background: linear-gradient(90deg, #f5f5f5 calc(var(--t, 0) * 100%), #3b3b40 0); }
+.rp-range::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: #fff; } .rp-range::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: #fff; }
+.rp-rail time { width: 34px; font-size: 13.5px; font-variant-numeric: tabular-nums; color: var(--muted); text-align: left; } .rp-rail [aria-current] time { color: var(--accent-text); }
+.rp-aside { position: absolute; left: calc(50% + var(--pw) / 2 + 56px); top: 50%; width: min(290px, calc(50vw - var(--pw) / 2 - 84px)); transform: translateY(-50%); display: grid; justify-items: start; animation: vr-fade .6s .1s both; }
+.rp-aside h2 { font-size: 30px; line-height: 1.15; letter-spacing: -.03em; font-weight: 700; } .rp-aside p { color: var(--muted); } .rp-aside .vr-btn { margin: 22px 0 12px; min-height: 48px; } .rp .rp-aside small { font-size: 14px; line-height: 1.5; }
+
+/* beside the profile */
+.rp-ring { position: fixed; z-index: 1; left: calc(100vw - var(--gap) - var(--d) - 7px); top: calc(100dvh - var(--gap) - var(--bar) - 23px - var(--d)); width: calc(var(--d) + 14px); height: calc(var(--d) + 14px); transform: rotate(-90deg); overflow: visible; border-radius: 50%; background: #09090b; animation: rp-ring .45s .5s both var(--out); }
+@keyframes rp-ring { from { opacity: 0; scale: .9; } }
+.rp-ring circle { fill: none; stroke: #3d3d43; stroke-width: 1.7; } .rp-ring .on { stroke: #5d9cf0; }
+.rp-bar { position: fixed; right: calc(var(--gap) + var(--d) / 2); bottom: calc(var(--gap) - 8px); translate: 50% 0; display: flex; padding: 3px; border-radius: 14px; background: #18181a; border: 1px solid #2f2f33; box-shadow: 0 10px 26px -8px #000; animation: vr-fade .35s .42s both; }
+.rp-bar button { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; color: #d3d3d8; transition: background .15s, color .15s; } .rp-bar button:hover:enabled { background: #2b2b2f; color: #fff; }
+.rp .rp-bubble { position: fixed; right: calc(var(--gap) + var(--d) + 20px); bottom: calc(var(--gap) + var(--bar) + 34px); max-width: 270px; padding: 11px 16px 12px; border-radius: 19px 19px 5px 19px; background: #2f74d0; color: #fff; font-size: 15px; font-weight: 550; line-height: 1.35; text-wrap: pretty; opacity: 0; visibility: hidden; transform: translateX(14px) scale(.95); transform-origin: 100% 100%; box-shadow: 0 14px 34px -10px #000; transition: opacity .3s, transform .45s var(--out), visibility .3s; }
+.rp .rp-bubble[data-on] { opacity: 1; visibility: visible; transform: none; transition-delay: .45s; }
+.rp .rp-follow { display: flex; align-items: center; gap: 9px; min-height: 44px; opacity: 1; visibility: visible; transform: none; background: #f5f5f5; color: #111; border-radius: 13px; font-weight: 600; font-size: 14.5px; white-space: nowrap; } .rp .rp-follow:hover { background: #fff; }
+
+.vr-focus { display: flex; align-items: center; gap: 12px; margin-top: 6px; font-size: 13.5px; color: var(--muted); }
+.vr-focus select { flex: 1; min-width: 0; height: 40px; padding: 0 10px; border-radius: 9px; border: 1px solid #37373b; background: var(--raise-2); color: var(--text); font: inherit; font-weight: 550; cursor: pointer; }
+
+@media (max-width: 1040px) { .rp-aside { display: none; } .rp .rp-along { display: inline-flex; } @container (max-width: 300px) { .rp-row time { display: none; } } }
+@media (max-width: 760px) {
+  .rp { --in: 0px; --top: 0px; --d: 124px; --gap: 16px; --bar: 50px; }
+  .rp-body, .rp-island { display: none; }
+  .rp-lens { height: calc(100dvh - 118px); border-radius: 0 0 18px 18px; }
+  .rp-dock { top: calc(100dvh - 118px); height: 118px; padding: 4px 16px 10px; }
+  .rp-bar { right: var(--gap); translate: none; } .rp-bar button { width: 44px; height: 44px; }
+  .rp .rp-bubble { right: calc(var(--gap) + var(--d) + 16px); max-width: calc(100vw - var(--d) - 60px); font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .rp *, .rp-back { animation-duration: .01ms !important; animation-delay: 0s !important; transition-duration: .01ms !important; transition-delay: 0s !important; } }

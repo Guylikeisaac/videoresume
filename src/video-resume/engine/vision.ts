@@ -28,18 +28,21 @@ export const loadFace = once<FaceDetector>(async () => {
   });
 });
 
-export const loadSegmenter = once<ImageSegmenter>(async () => {
+const makeSegmenter = async (delegate: 'GPU' | 'CPU') => {
   const [m, f] = [await lib(), await fileset()];
-  const segmenter = await preferGpu((delegate) => m.ImageSegmenter.createFromOptions(f, {
+  const segmenter = await m.ImageSegmenter.createFromOptions(f, {
     baseOptions: { modelAssetPath: `${MODELS}/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite`, delegate },
     runningMode: 'VIDEO',
     outputConfidenceMasks: true,
     outputCategoryMask: false,
-  }));
+  });
   // The first run compiles shaders. Pay for that now, not on the first live frame.
   segmenter.segmentForVideo(makeCanvas(64, 64), stamp(), () => {});
   return segmenter;
-});
+};
+export const loadSegmenter = once<ImageSegmenter>(() => preferGpu(makeSegmenter));
+/** For export. On the CPU it doesn't queue behind the video encoder for every frame. */
+export const loadOfflineSegmenter = once<ImageSegmenter>(() => makeSegmenter('CPU'));
 
 /** MediaPipe needs strictly increasing timestamps across every call. */
 let last = 0;

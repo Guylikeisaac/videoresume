@@ -2,21 +2,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Circle, Download, LoaderCircle, Pause, Pencil, Play, RotateCcw, ScanFace, Shuffle, Sun, Upload, UserRound, Video, X } from 'lucide-react';
 import { EditCanvas } from './EditCanvas';
 import { Backgrounds, EditPanel } from './EditPanel';
+import { Asked, Source } from './Highlight';
 import { LiveBackground } from './LiveBackground';
 import { Island, Phone, type IslandMode } from './Phone';
-import { QUESTIONS } from './data/questions';
+import type { Guide, Question } from './data/questions';
+import { focusOf } from './chapters';
 import { exportVideo, takeType } from './engine/export';
+import { Prerender } from './engine/prerender';
 import { checkFraming, type Framing } from './engine/framing';
 import { openVideo, totalLength, type Player } from './engine/player';
 import { loadFace, loadSegmenter } from './engine/vision';
 import { loadDraft, saveDraft } from './store';
-import { CLIP_LIMIT, TOTAL_LIMIT, clock, emptyEdit, uid, type Clip, type Edit, type FinishedVideo, type Profile, type Sticker } from './types';
+import { CLIP_LIMIT, H, TOTAL_LIMIT, W, clock, emptyEdit, uid, type Clip, type Edit, type FinishedVideo, type Profile, type Sticker } from './types';
 import './studio.css';
 
 type Phase = 'arrive' | 'prime' | 'frame' | 'setup' | 'ask' | 'count' | 'rec' | 'review' | 'edit' | 'render' | 'done';
 
 interface Props {
   profile: Profile;
+  /** Questions written from this person's profile: `buildGuide(facts)`. Keep the same object between renders. */
+  guide: Guide;
   /** Start in the editor with this video instead of the camera. */
   upload?: File | null;
   /** The card the finished video flies into. */
@@ -26,6 +31,8 @@ interface Props {
 }
 
 const NO_FRAME: Framing = { face: false, shoulders: false, light: false, hint: 'Looking for your face' };
+/** Also recognises clips from older drafts, by the part of the profile they cover. */
+const isAnswer = (x: Question, c: Clip) => c.questionId === x.id || (!!c.question && x.prompts.some((p) => p.focus === focusOf(c) || p.focus.split(':')[0] === focusOf(c)));
 const LIVE: Phase[] = ['frame', 'setup', 'ask', 'count', 'rec'];
 
 function cameraMessage(e: unknown) {
@@ -36,7 +43,7 @@ function cameraMessage(e: unknown) {
   return 'The camera didn’t start. Try again, or upload a video instead.';
 }
 
-export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: Props) {
+export function VideoResumeStudio({ profile, guide, upload, target, onSave, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const liveVideo = useRef<HTMLVideoElement>(null);
@@ -46,6 +53,8 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
   const stream = useRef<MediaStream | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const ahead = useRef<Prerender>(null!);
+  ahead.current ??= new Prerender();
   const gone = useRef(false);
   const history = useRef<Edit[]>([]);
   const lastKey = useRef({ key: '', at: 0 });
@@ -60,6 +69,9 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
   const [variant, setVariant] = useState<Record<string, number>>({});
   const [count, setCount] = useState(3);
   const [elapsed, setElapsed] = useState(0);
+  const [point, setPoint] = useState(0);
+  const cues = useRef<number[]>([]);
+  const recStart = useRef(0);
   const [take, setTake] = useState<{ blob: Blob; url: string; duration: number } | null>(null);
   const [clips, setClips] = useState<Clip[]>([]);
   const [edit, setEdit] = useState<Edit>(emptyEdit);
@@ -67,13 +79,18 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
   const [transport, setTransport] = useState({ time: 0, index: 0, playing: false });
   const [effects, setEffects] = useState<'ready' | 'loading' | 'error'>('ready');
   const [progress, setProgress] = useState(0);
+  const [slow, setSlow] = useState(false);
   const [result, setResult] = useState<(FinishedVideo & { url: string }) | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const QUESTIONS = guide.questions;
   const question = QUESTIONS[q];
   const prompt = question.prompts[(variant[question.id] ?? 0) % question.prompts.length];
   const length = useMemo(() => totalLength(clips), [clips]);
-  const answered = (id: string) => clips.some((c) => c.questionId === id);
+  const answered = (x: Question) => clips.some((c) => isAnswer(x, c));
+  const previous = clips.find((c) => isAnswer(question, c));
+  /** Seconds this answer may take, so the whole video stays within the limit. */
+  const limit = Math.min(CLIP_LIMIT, TOTAL_LIMIT - length + (previous ? previous.trimOut - previous.trimIn : 0));
 
   /* ----- lifecycle ----- */
 
@@ -93,7 +110,7 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
     // Warm up the models while the phone is flying in.
     void loadFace().catch(() => {});
     void loadSegmenter().catch(() => {});
-    return () => { gone.current = true; abort.current?.abort(); stopCamera(); };
+    return () => { gone.current = true; abort.current?.abort(); ahead.current.cancel(); stopCamera(); };
   }, [stopCamera]);
 
   useEffect(() => {
@@ -210,15 +227,23 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
     rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
     rec.onstop = () => {
       const blob = new Blob(parts, { type: rec.mimeType });
-      setTake({ blob, url: URL.createObjectURL(blob), duration: Math.min(CLIP_LIMIT, (performance.now() - begun) / 1000) });
+      setTake({ blob, url: URL.createObjectURL(blob), duration: Math.min(limit, (performance.now() - begun) / 1000) });
       setPhase('review');
     };
     recorder.current = rec;
     rec.start(500);
+    recStart.current = performance.now();
+    cues.current = [0];
+    setPoint(0);
     setElapsed(0);
     setPhase('rec');
   };
 
+  const nextPoint = () => {
+    if (point >= prompt.hints.length - 1) return;
+    cues.current.push((performance.now() - recStart.current) / 1000);
+    setPoint(point + 1);
+  };
   const stopTake = () => { if (recorder.current?.state === 'recording') recorder.current.stop(); };
 
   useEffect(() => {
@@ -226,34 +251,34 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
     const start = performance.now();
     const t = setInterval(() => {
       const s = (performance.now() - start) / 1000;
-      setElapsed(Math.min(CLIP_LIMIT, s));
-      if (s >= CLIP_LIMIT) stopTake();
+      setElapsed(Math.min(limit, s));
+      if (s >= limit) stopTake();
     }, 100);
     return () => clearInterval(t);
   }, [phase]);
 
   const nextQuestion = (list: Clip[]) => {
     const order = QUESTIONS.map((_, i) => (q + 1 + i) % QUESTIONS.length);
-    return order.find((i) => !list.some((c) => c.questionId === QUESTIONS[i].id));
+    return order.find((i) => !list.some((c) => isAnswer(QUESTIONS[i], c)));
   };
 
   const keepTake = async () => {
     if (!take) return;
     let duration = take.duration;
     try { const el = await openVideo(take.blob); if (Number.isFinite(el.duration)) duration = el.duration; URL.revokeObjectURL(el.src); } catch { /* the measured length is close enough */ }
-    const old = clips.find((c) => c.questionId === question.id);
-    const clip: Clip = { id: uid(), questionId: question.id, tag: question.tag, question: prompt.text, blob: take.blob, duration, trimIn: 0, trimOut: duration };
+    const old = previous;
+    const clip: Clip = { id: uid(), questionId: question.id, tag: prompt.tag ?? question.tag, question: prompt.text, focus: prompt.focus, cues: cues.current.length > 1 ? cues.current : undefined, blob: take.blob, duration, trimIn: 0, trimOut: duration };
     const list = old ? clips.map((c) => (c === old ? clip : c)) : [...clips, clip];
     if (old) setEdit((e) => ({ ...e, stickers: e.stickers.map((s) => (s.clipId === old.id ? { ...s, clipId: clip.id } : s)) }));
     setClips(list);
     setTake(null);
     const n = nextQuestion(list);
-    if (old || n === undefined) setPhase('edit');
+    if (old || n === undefined || TOTAL_LIMIT - totalLength(list) < 5) setPhase('edit');
     else { setQ(n); setPhase('ask'); }
   };
 
   const skip = () => {
-    const pool = QUESTIONS.map((_, i) => (q + 1 + i) % QUESTIONS.length).filter((i) => i !== q && !answered(QUESTIONS[i].id));
+    const pool = QUESTIONS.map((_, i) => (q + 1 + i) % QUESTIONS.length).filter((i) => i !== q && !answered(QUESTIONS[i]));
     if (pool.length) setQ(pool[0]);
   };
 
@@ -313,21 +338,40 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
     setPhase('render');
   };
 
+  // Get a head start on the final video whenever the editor goes quiet.
+  useEffect(() => {
+    if (phase === 'render' || phase === 'done') return;
+    if (phase !== 'edit' || !ahead.current.matches(clips, edit)) ahead.current.cancel();
+    if (phase !== 'edit' || !clips.length || length > TOTAL_LIMIT + 0.5) return;
+    const t = setTimeout(() => ahead.current.start(clips, edit, profile), 1500);
+    return () => clearTimeout(t);
+  }, [phase, clips, edit, length]);
+  useEffect(() => { ahead.current.pause(phase === 'edit' && transport.playing); }, [phase, transport.playing]);
+
   useEffect(() => {
     if (phase !== 'render') return;
     const ctl = new AbortController();
     abort.current = ctl;
-    exportVideo(renderCanvas.current!, clips, edit, profile, setProgress, ctl.signal).then(
+    const canvas = renderCanvas.current!;
+    canvas.width = W;
+    canvas.height = H;
+    const started = ahead.current.take(clips, edit, (p, picture) => { setProgress(p); setSlow(false); canvas.getContext('2d')!.drawImage(picture, 0, 0); });
+    const work = (async () => {
+      const ready = await started;
+      ctl.signal.throwIfAborted();
+      return ready ?? exportVideo(canvas, clips, edit, profile, (p, s) => { setProgress(p); setSlow(s); }, ctl.signal);
+    })();
+    work.then(
       (v) => { if (!ctl.signal.aborted) { setResult({ ...v, url: URL.createObjectURL(v.blob) }); setPhase('done'); } },
       (e: Error) => { if (gone.current || ctl.signal.aborted) return; setError('The video couldn’t be finished. ' + e.message); setPhase('edit'); },
     );
-    return () => ctl.abort();
+    return () => { ctl.abort(); ahead.current.release(); };
   }, [phase]);
 
   const save = async () => {
     if (!result) return;
     setSaving(true);
-    try { await onSave({ blob: result.blob, poster: result.poster, duration: result.duration }); } catch {
+    try { await onSave({ blob: result.blob, poster: result.poster, duration: result.duration, chapters: result.chapters }); } catch {
       setSaving(false);
       setError('Couldn’t save to your profile. Download the video so you don’t lose it, then try again.');
       return;
@@ -365,17 +409,18 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
     mode = 'card';
     island = (
       <div className="vr-question" key={prompt.text}>
-        <p className="vr-tag">{question.tag}<span>{q + 1} of {QUESTIONS.length}</span></p>
-        <h2>{prompt.text}</h2>
+        <p className="vr-tag">{prompt.tag ?? question.tag}<span>{q + 1} of {QUESTIONS.length}</span></p>
+        <h2><Asked prompt={prompt} /></h2>
         <ul>{prompt.hints.map((h) => <li key={h}>{h}</li>)}</ul>
+        <p className="vr-fine vr-how">Press Next point as you move on. Your profile highlights in step.</p>
         <button onClick={() => setVariant((v) => ({ ...v, [question.id]: (v[question.id] ?? 0) + 1 }))}><Shuffle size={15} aria-hidden />Ask me something else</button>
       </div>
     );
   } else if (phase === 'rec') {
     const lost = !framing.face || (!framing.shoulders && framing.hint.startsWith('Lean'));
     mode = 'status'; tone = lost ? 'warn' : 'live';
-    const hint = prompt.hints[Math.min(2, Math.floor(elapsed / 8))];
-    island = <div className="vr-status"><i className="vr-dot" aria-hidden="true" /><time aria-hidden="true">{clock(CLIP_LIMIT - elapsed)}</time><span>{lost ? framing.hint : hint}</span></div>;
+    const hint = prompt.hints[point];
+    island = <div className="vr-status"><i className="vr-dot" aria-hidden="true" /><time aria-hidden="true">{clock(limit - elapsed)}</time><span>{lost ? framing.hint : <span className="vr-sel" data-s="now" key={hint}>{hint}</span>}</span></div>;
   } else if (phase === 'render') {
     mode = 'status';
     island = <div className="vr-status"><LoaderCircle size={17} className="vr-spin" aria-hidden />Putting it together</div>;
@@ -393,7 +438,7 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
       <div className="vr-hello" data-on={phase === 'prime' || undefined}>
         <span className="vr-hello-ring"><Video size={30} aria-hidden /></span>
         <h2>Lights, camera, {profile.name}.</h2>
-        <p>Six quick questions, 30 seconds each. Skip any you like and retake as often as you want.</p>
+        <p>{QUESTIONS.length} questions from your own profile. Up to 30 seconds each, 3 minutes in total. Skip any you like.</p>
         {error ? <p className="vr-error" role="alert">{error}</p> : <p className="vr-fine">Your video stays on this device until you add it to your profile.</p>}
       </div>
     );
@@ -430,8 +475,8 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
     );
     else if (phase === 'rec') dock = (
       <div className="vr-dock-row"><span className="vr-text" />
-        <button className="vr-shutter" data-live data-focus aria-label="Stop recording" onClick={stopTake} style={{ '--p': elapsed / CLIP_LIMIT } as React.CSSProperties}><i /></button>
-        <span className="vr-text" /></div>
+        <button className="vr-shutter" data-live data-focus aria-label="Stop recording" onClick={stopTake} style={{ '--p': elapsed / limit } as React.CSSProperties}><i /></button>
+        {point < prompt.hints.length - 1 ? <button className="vr-text vr-next" onClick={nextPoint}>Next point</button> : <span className="vr-text" />}</div>
     );
     else dock = <div className="vr-dock-row"><button className="vr-text" data-focus onClick={() => setPhase('ask')}>Wait, not yet</button></div>;
   } else if (phase === 'review' && take) {
@@ -468,7 +513,7 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
     dock = (
       <div className="vr-dock-col">
         <progress max={1} value={progress} aria-label="Rendering" />
-        <p className="vr-fine">{Math.round(progress * 100)}%. Takes as long as the video, so keep this tab open.</p>
+        <p className="vr-fine">{Math.round(progress * 100)}%{slow ? '. This browser records it in real time, so keep this tab open.' : ''}</p>
         <button className="vr-link" data-focus onClick={() => setPhase('edit')}>Cancel</button>
       </div>
     );
@@ -488,7 +533,7 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
   return (
     <dialog ref={dialog} className="vr" aria-label="Video resume studio"
       onCancel={(e) => { if (e.target !== e.currentTarget) return; e.preventDefault(); if (selected) setSelected(null); else close(); }}
-      onKeyDown={(e) => { if (phase === 'edit' && (e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); undo(); } }}>
+      onKeyDown={(e) => { if (phase === 'rec' && e.key === 'ArrowRight') { e.preventDefault(); nextPoint(); } if (phase === 'edit' && (e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); undo(); } }}>
       <div className="vr-stage" ref={stage} data-phase={phase} data-split={phase === 'edit' || phase === 'setup' || undefined} onClick={() => phase === 'arrive' && stage.current!.querySelector('.vr-phone')!.getAnimations().forEach((a) => a.finish())}>
         <button className="vr-close" onClick={close} aria-label="Close. Your clips are kept as a draft."><X size={20} /></button>
 
@@ -497,13 +542,15 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
             <p>Your profile, out loud</p>
             <ol>
               {QUESTIONS.map((x, i) => (
-                <li key={x.id}><button aria-current={i === q ? 'step' : undefined} data-done={answered(x.id) || undefined} disabled={phase !== 'ask' && phase !== 'review'} onClick={() => goTo(i)}>
-                  {answered(x.id) ? <Check size={17} aria-hidden /> : <Circle size={17} aria-hidden />}{x.tag}{answered(x.id) && <span className="vr-sr"> answered</span>}
+                <li key={x.id}><button aria-current={i === q ? 'step' : undefined} data-done={answered(x) || undefined} disabled={phase !== 'ask' && phase !== 'review'} onClick={() => goTo(i)}>
+                  {answered(x) ? <Check size={17} aria-hidden /> : <Circle size={17} aria-hidden />}{x.tag}{answered(x) && <span className="vr-sr"> answered</span>}
                 </button></li>
               ))}
             </ol>
           </nav>
         )}
+
+        {(phase === 'ask' || phase === 'count' || phase === 'rec') && prompt.source && <Source key={prompt.text} source={prompt.source} point={phase === 'rec' ? point : null} />}
 
         <div className="vr-phone-spot">
           <Phone arriving={phase === 'arrive'} onArrived={arrived} island={<Island mode={mode} tone={tone}>{island}</Island>} screen={screen} dock={dock} />
@@ -525,10 +572,10 @@ export function VideoResumeStudio({ profile, upload, target, onSave, onClose }: 
         {phase === 'edit' && (
           <div className="vr-side">
             {error && <p className="vr-error vr-banner" role="alert">{error}</p>}
-            <EditPanel clips={clips} currentClip={transport.index} edit={edit} selected={selected} effects={effects} canUndo={history.current.length > 0}
+            <EditPanel focuses={guide.focuses} time={transport.time} clips={clips} currentClip={transport.index} edit={edit} selected={selected} effects={effects} canUndo={history.current.length > 0}
               onEdit={change} onSelect={(id) => { player.current?.pause(); setSelected(id); }} onSticker={patchSticker} onRemove={removeSticker} onClips={changeClips}
-              onRetake={(c) => { const i = QUESTIONS.findIndex((x) => x.id === c.questionId); if (i >= 0) { setQ(i); void openCamera('ask'); } }}
-              onAddClip={() => { const n = nextQuestion(clips); if (n !== undefined) setQ(n); void openCamera('ask'); }}
+              onRetake={(c) => { const i = QUESTIONS.findIndex((x) => isAnswer(x, c)); setQ(Math.max(0, i)); void openCamera('ask'); }}
+              onAddClip={() => { if (TOTAL_LIMIT - length < 5) { setError('You’re at the 3 minute limit. Trim or delete a clip first.'); return; } const n = nextQuestion(clips); if (n !== undefined) setQ(n); void openCamera('ask'); }}
               onUploadClip={addUpload} onUndo={undo} onFinish={finish} />
           </div>
         )}

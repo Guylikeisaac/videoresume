@@ -2,13 +2,15 @@ import { SCENES, sceneCanvas } from '../data/backgrounds';
 import { stickerImage } from '../data/stickers';
 import { LOOKS } from '../data/looks';
 import { H, W, type Clip, type Edit, type Profile, type Sticker } from '../types';
-import { cover, loadFace, loadSegmenter, makeCanvas, stamp } from './vision';
+import { cover, loadFace, loadOfflineSegmenter, loadSegmenter, makeCanvas, stamp } from './vision';
 import type { FaceDetector, ImageSegmenter } from '@mediapipe/tasks-vision';
 
 const MW = 256;
 const MH = 456;
 
 export interface Box { cx: number; cy: number; w: number; h: number; angle: number }
+/** One decoded picture and its time within the recording. */
+export interface Frame { image: CanvasImageSource; w: number; h: number; at: number }
 interface Anchor { x: number; y: number; d: number; angle: number }
 type Ctx = CanvasRenderingContext2D;
 
@@ -45,6 +47,8 @@ export class Compositor {
   private maskState: Float32Array | null = null;
   private hasMask = false;
   private segKey = '';
+  private maskAt = 0;
+  private offline = false;
   private faceKey = '';
   private lastClip = '';
   private lastTime = 0;
@@ -59,9 +63,10 @@ export class Compositor {
   }
 
   /** Load whatever models this edit needs. Preview works without them; export waits. */
-  async prepare(edit: Edit) {
+  async prepare(edit: Edit, offline = false) {
+    this.offline = offline;
     const jobs: Promise<unknown>[] = [];
-    if (edit.background.kind !== 'none') jobs.push(loadSegmenter().then((s) => { this.segmenter = s; }));
+    if (edit.background.kind !== 'none') jobs.push((offline ? loadOfflineSegmenter() : loadSegmenter()).then((s) => { this.segmenter = s; }));
     if (edit.stickers.some((s) => s.pinned)) jobs.push(loadFace().then((f) => { this.face = f; }));
     if (edit.background.kind === 'scene') jobs.push(sceneCanvas(edit.background.id));
     if (edit.background.kind === 'custom') jobs.push(blobImage(edit.background.blob).decode());
@@ -70,8 +75,13 @@ export class Compositor {
   }
 
   draw(video: HTMLVideoElement, clip: Clip, edit: Edit, time: number, first: boolean, playing: boolean, selected?: string | null) {
-    const { ctx } = this;
     if (video.readyState < 2 || video.seeking) return; // keep the last frame until the new one is decoded
+    this.paint({ image: video, w: video.videoWidth, h: video.videoHeight, at: video.currentTime }, clip, edit, time, first, playing, performance.now() / 1000, selected);
+  }
+
+  /** `now` drives the looping animations. Export passes video time, so they run at normal speed however fast it renders. */
+  paint(frame: Frame, clip: Clip, edit: Edit, time: number, first: boolean, playing: boolean, now: number, selected?: string | null) {
+    const { ctx } = this;
     if (clip.id !== this.lastClip) {
       this.lastClip = clip.id;
       this.maskState = null;
@@ -80,26 +90,27 @@ export class Compositor {
       this.segKey = this.faceKey = '';
     }
     // After a jump the previous mask and face position belong to another moment.
-    if (Math.abs(video.currentTime - this.lastTime) > 0.25) { this.maskState = null; this.anchor = null; }
-    this.lastTime = video.currentTime;
-    const now = performance.now() / 1000;
-    const key = clip.id + video.currentTime;
+    if (Math.abs(frame.at - this.lastTime) > 0.25) { this.maskState = null; this.anchor = null; }
+    this.lastTime = frame.at;
+    const key = clip.id + frame.at;
     const bg = edit.background;
-    let src: CanvasImageSource = video;
-    let sw = video.videoWidth, sh = video.videoHeight;
+    let src = frame.image;
+    let sw = frame.w, sh = frame.h;
     if (this.mirror) {
       if (this.flipped.width !== W) { this.flipped.width = W; this.flipped.height = H; }
       const f = this.flipped.getContext('2d')!;
       f.setTransform(-1, 0, 0, 1, W, 0);
-      cover(f, video, sw, sh, W, H);
+      cover(f, src, sw, sh, W, H);
       [src, sw, sh] = [this.flipped, W, H];
     }
-    const needMask = bg.kind !== 'none' && !!this.segmenter && this.segKey !== key;
+    // Export refreshes the cutout every second frame. It is the slowest step and people barely move in 1/30 s.
+    const recent = this.offline && this.hasMask && !!this.maskState && frame.at - this.maskAt < 0.05;
+    const needMask = bg.kind !== 'none' && !!this.segmenter && this.segKey !== key && !recent;
     const needFace = !!this.face && this.faceKey !== key && edit.stickers.some((s) => s.pinned);
     if (needMask || needFace) {
       cover(this.small.getContext('2d', { willReadFrequently: true })!, src, sw, sh, MW, MH);
     }
-    if (needMask) { this.segKey = key; this.updateMask(); }
+    if (needMask) { this.segKey = key; this.maskAt = frame.at; this.updateMask(); }
     if (needFace) { this.faceKey = key; this.updateFace(); }
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -195,9 +206,12 @@ export class Compositor {
     m.globalCompositeOperation = 'source-over';
     m.imageSmoothingQuality = 'high';
     m.clearRect(0, 0, w * 4, h * 4);
-    m.drawImage(this.tiny, 0, 0, w * 4, h * 4);
+    // Build up opacity while it's still small: stacking full-size layers is what made this slow.
+    for (let i = 0; i < 4; i++) m.drawImage(this.tiny, 0, 0, w * 4, h * 4);
     cover(this.ctx, src, sw, sh, W, H);
-    for (let i = 0; i < 4; i++) this.ctx.drawImage(this.tiny2, 0, 0, W, H);
+    this.ctx.imageSmoothingQuality = 'medium';
+    this.ctx.drawImage(this.tiny2, 0, 0, W, H);
+    this.ctx.imageSmoothingQuality = 'high';
   }
 
   private drawSticker(s: Sticker, now: number, time: number, selected: boolean) {

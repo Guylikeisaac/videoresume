@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bell, BriefcaseBusiness, Camera, ChevronDown, CircleCheck, Copy, FileText, Globe, GraduationCap, House, MapPin, MessageCircleQuestion, MessageSquare, PanelLeftOpen, Pencil, RefreshCw, Search, Settings, Share2, Sparkles, Star, Sun, Trash2, UserRound, UsersRound, Video,
+  BadgeCheck, Bell, Bookmark, BriefcaseBusiness, Camera, ChevronDown, ChevronRight, CircleCheck, Copy, Ellipsis, ExternalLink, FileText, Globe, GraduationCap, Heart, House, Mail, MapPin, MessageCircle, MessageCircleQuestion, MessageSquare, PanelLeftOpen, Pencil, Play, RefreshCw, Search, Settings, Share2, Sparkles, Star, Sun, Trash2, UserRound, UsersRound, Video,
 } from 'lucide-react';
-import { VideoResumeStudio, clearAll, loadDraft, loadFinished, saveFinished, type FinishedVideo } from '../video-resume';
+import { ResumePlayer, VideoResumeStudio, chaptersOf, clearAll, markPhrases, loadDraft, loadFinished, saveFinished, type FinishedVideo, type PlayerHandle } from '../video-resume';
+import { ABOUT, DEGREE, GUIDE, POSTS, PROJECTS, ROLES, SKILLS, SUMMARY } from './data';
+import { domId, useTour } from './useTour';
 import avatar from './avatar.png';
+import edflics from './edflics.png';
+import inditech from './inditech.png';
 
-const TABS = [['About', UserRound], ['Skills', Sparkles], ['Posts', MessageSquare], ['Experience', BriefcaseBusiness], ['Proof of Work', Star], ['Education', GraduationCap], ['Social', Globe]] as const;
-const SUMMARY = [
-  ['Specialist:', 'Product Manager with experience in Product Discovery, User Research, PRDs, User Stories, Figma, Notion, TypeScript, and REST APIs.'],
-  ['Impact:', 'At SyncUp, reduced onboarding friction from 8-10 steps to 3-4 by implementing resume parsing. At Inditech, launched a healthcare platform connecting patients and doctors.'],
-  ['Benchmark:', 'Versatile professional with a strong track record of end-to-end product delivery, spanning from user research and design to full-stack development and deployment.'],
-];
+const TABS = [['about', 'About', UserRound], ['skills', 'Skills', Sparkles], ['posts', 'Posts', MessageSquare], ['experience', 'Experience', BriefcaseBusiness], ['proof', 'Proof of Work', Star], ['education', 'Education', GraduationCap], ['social', 'Social', Globe]] as const;
+const LOGOS: Record<string, string> = { inditech, edflics };
+const PROFILE = { name: 'Kushagra', role: 'Product Manager' };
 
 export function ProfilePage() {
   const [open, setOpen] = useState(false);
@@ -19,12 +20,22 @@ export function ProfilePage() {
   const [hasDraft, setHasDraft] = useState(false);
   const [url, setUrl] = useState<{ video: string; poster?: string }>();
   const [note, setNote] = useState('');
+  const [tab, setTab] = useState('about');
+  const [watch, setWatch] = useState<{ origin?: DOMRect } | null>(null);
+  const player = useRef<PlayerHandle>(null);
+  const tour = useTour();
   const intro = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
 
   const refresh = () => {
-    void loadFinished().then((v) => v && setVideo(v)).catch(() => {});
-    void loadDraft().then((d) => setHasDraft(!!d?.clips.length)).catch(() => {});
+    void Promise.all([loadFinished(), loadDraft()]).then(([v, d]) => {
+      setHasDraft(!!d?.clips.length);
+      if (!v) return;
+      // Videos finished before the profile tour existed: work the sections out from the saved clips.
+      const known = d?.clips.length ? chaptersOf(d.clips) : [];
+      if (!v.chapters && known.length && Math.abs(known[known.length - 1].end - v.duration) < 0.5) v = { ...v, chapters: known };
+      setVideo(v);
+    }).catch(() => {});
   };
   useEffect(refresh, []);
   useEffect(() => {
@@ -33,6 +44,18 @@ export function ProfilePage() {
     setUrl(u);
     return () => { URL.revokeObjectURL(u.video); if (u.poster) URL.revokeObjectURL(u.poster); };
   }, [video]);
+
+  const play = (from: HTMLElement) => {
+    opener.current = from;
+    setWatch({ origin: (from.closest('.intro-poster') ?? from).getBoundingClientRect() });
+  };
+  const stop = () => { setWatch(null); tour.onCue(null); requestAnimationFrame(() => opener.current?.focus({ preventScroll: true })); };
+  const openTab = (id: string) => {
+    setTab(id);
+    // While the video plays beside the profile, a tab jumps to that answer.
+    if (watch && player.current?.seekTo(id)) { tour.follow(); return; }
+    tour.reveal(id);
+  };
 
   const start = (file: File | null = null) => {
     opener.current = document.activeElement as HTMLElement;
@@ -58,6 +81,13 @@ export function ProfilePage() {
   const label = hasDraft ? (video ? 'Edit video resume' : 'Finish your video resume') : 'Make a video resume';
   const isAudio = video?.blob.type.startsWith('audio/');
 
+  const section = tour.focus?.split(':')[0];
+  useEffect(() => { if (section) setTab(section); }, [section]);
+  /** Props for a profile section, and for one entry inside it. */
+  const block = (id: string) => ({ id: domId(id), 'data-lit': (tour.lit && section === id) || undefined, 'data-narrow': (tour.lit && section === id && tour.focus!.includes(':')) || undefined });
+  const entry = (id: string) => ({ id: domId(id), 'data-lit': (tour.lit && tour.focus === id) || undefined });
+  const step = (id: string) => (tour.lit && tour.focus === id ? tour.step : -1);
+
   return (
     <div className="app">
       <aside className="side">
@@ -74,7 +104,7 @@ export function ProfilePage() {
         </div>
       </header>
 
-      <main className="page">
+      <main className="page" data-tour={tour.lit || undefined} data-watching={!!watch || undefined}>
         <div className="col">
           <section className="card hero">
             <div className="banner" role="img" aria-label="Banner: No one knows what they’re doing.">
@@ -83,28 +113,80 @@ export function ProfilePage() {
             </div>
             <div className="who">
               <img className="avatar" src={avatar} alt="Kushagra" />
-              <button className="edit"><Pencil size={15} aria-hidden />Edit Profile</button>
+              <div className="who-actions">
+                {video && !isAudio && <button className="watch" onClick={(e) => play(e.currentTarget)}><Play size={15} fill="currentColor" aria-hidden />Video resume</button>}
+                <button className="edit" aria-label="Edit Profile"><Pencil size={15} aria-hidden />Edit Profile</button>
+              </div>
               <h1>Kushagra <Verified /></h1>
               <p className="meta"><span>Product Manager</span><i /><b>@kushagra-chaudhary-1</b><i /><b><MapPin size={14} aria-hidden /> Bengaluru, Karnataka</b></p>
               <p className="counts"><strong>10</strong> Connections <i /> <strong>4</strong> Followers</p>
             </div>
           </section>
 
-          <nav className="card tabs" aria-label="Profile sections">{TABS.map(([n, I], i) => <button key={n} aria-current={i === 0 ? 'page' : undefined}><I size={16} aria-hidden />{n}</button>)}</nav>
+          <nav className="card tabs" aria-label="Profile sections" ref={tour.tabs} data-tour={!!tour.focus || undefined}>
+            {TABS.map(([id, n, I]) => <button key={id} aria-current={id === (section ?? tab) ? 'true' : undefined} onClick={() => openTab(id)}><I size={16} aria-hidden />{n}</button>)}
+          </nav>
 
-          <section className="card">
+          <section className="card block" {...block('about')}>
             <div className="card-head"><UserRound size={19} aria-hidden /><h2>About Me</h2><button aria-label="Edit about me"><Pencil size={17} /></button></div>
-            <p className="about">I’m onto something and building something great</p>
+            <p className="about"><Phrases text={ABOUT} step={step('about')} /></p>
             <button className="make" onClick={() => start()}>
               <span className="mini" aria-hidden="true"><i /><Video size={17} /></span>
-              <span><strong>{label}</strong><small>{hasDraft ? 'Your clips are saved on this device' : 'Say it instead of typing it. Six questions, under 3 minutes.'}</small></span>
+              <span><strong>{label}</strong><small>{hasDraft ? 'Your clips are saved on this device' : `${GUIDE.questions.length} questions from your own profile, under 3 minutes.`}</small></span>
               <em>{hasDraft ? 'Open' : 'Start'}</em>
             </button>
           </section>
 
-          <section className="card">
+          <section className="card block" {...block('skills')}>
             <div className="card-head"><Sparkles size={19} aria-hidden /><h2>Skills</h2><code>28 total</code><button aria-label="Edit skills"><Pencil size={17} /></button></div>
-            <ul className="chips">{['Product Discovery', 'User Research', 'Competitive Analysis', 'PRDs'].map((s) => <li key={s}>{s}</li>)}<li className="more">+24 more</li></ul>
+            <ul className="chips">{SKILLS.map((s, i) => <li key={s} data-s={state(i, step('skills'))}>{s}</li>)}<li className="more">+24 more</li></ul>
+          </section>
+
+          <section className="block open" {...block('posts')}>
+            <div className="card-head"><MessageSquare size={19} aria-hidden /><h2>Posts</h2><code>6 posts</code><button className="all">All posts<ChevronRight size={15} aria-hidden /></button></div>
+            {POSTS.map((p) => (
+              <article className="card post" key={p.when}>
+                <header><img src={avatar} alt="" /><p><strong>Kushagra</strong> <Verified /> <span>@kushagra-chaudhary-1</span><i /><span>{p.when}</span><small>Product Manager</small></p><button aria-label="More"><Ellipsis size={18} /></button></header>
+                <p>{p.text}</p>
+                <footer><button aria-label="0 comments"><MessageCircle size={18} aria-hidden />0</button><button className="liked" aria-label={`${p.likes} likes`}><Heart size={18} fill="currentColor" aria-hidden />{p.likes}</button><button aria-label="0 saves"><Bookmark size={18} aria-hidden />0</button><button aria-label="Share"><Share2 size={18} aria-hidden /></button></footer>
+              </article>
+            ))}
+            <button className="card show-all">Show all 6 posts<ChevronRight size={16} aria-hidden /></button>
+          </section>
+
+          <section className="card block" {...block('experience')}>
+            <div className="card-head"><BriefcaseBusiness size={19} aria-hidden /><h2>Work Experience</h2><code>3 roles</code><button aria-label="Edit work experience"><Pencil size={17} /></button></div>
+            <ol className="roles">
+              {ROLES.map((r) => (
+                <li key={r.id} className="entry" {...entry('experience:' + r.id)}>
+                  <span className="org">{LOGOS[r.id] ? <img src={LOGOS[r.id]} alt="" /> : <Mark />}</span>
+                  <div><h3>{r.title}</h3><code>{r.dates}</code><p className="at">{r.org}<i /><span>Hybrid</span></p><p><Phrases text={r.text} step={step('experience:' + r.id)} /></p></div>
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          <section className="block open" {...block('proof')}>
+            <div className="card-head"><Star size={19} aria-hidden /><h2>Proof of Work</h2><code>3 total</code><button aria-label="Edit proof of work"><Pencil size={17} /></button></div>
+            {PROJECTS.map((p) => (
+              <article key={p.id} className="card project entry" {...entry('proof:' + p.id)}>
+                <h3>{p.title}</h3><p><Phrases text={p.text} step={step('proof:' + p.id)} /></p>{p.tech && <p>{p.tech}</p>}
+                <button><Globe size={15} aria-hidden />Live Demo<ExternalLink size={14} aria-hidden /></button>
+              </article>
+            ))}
+          </section>
+
+          <section className="card block" {...block('education')}>
+            <div className="card-head"><GraduationCap size={19} aria-hidden /><h2>Education</h2><code>1 total</code><button className="verify"><BadgeCheck size={16} aria-hidden />Verify</button><button aria-label="Edit education"><Pencil size={17} /></button></div>
+            <ol className="roles"><li>
+              <span className="org school"><GraduationCap size={20} aria-hidden /></span>
+              <div><h3><Phrases text={DEGREE} step={step('education')} /></h3><code>2023–2027</code><p className="at">Bennett University<i /><span>2027</span></p><p>Status: 2027</p></div>
+            </li></ol>
+          </section>
+
+          <section className="card block" {...block('social')}>
+            <div className="card-head"><Globe size={19} aria-hidden /><h2>Social &amp; Connect</h2><button aria-label="Edit social links"><Pencil size={17} /></button></div>
+            <div className="links"><button aria-label="GitHub"><GitHub /></button><button aria-label="LinkedIn"><LinkedIn /></button><button aria-label="Email"><Mail size={25} strokeWidth={1.7} /></button></div>
           </section>
         </div>
 
@@ -119,7 +201,12 @@ export function ProfilePage() {
               {video ? <span className="ok"><CircleCheck size={16} aria-hidden />Added</span> : <span className="muted">Optional</span>}</div>
             {video && url ? (
               <div className="intro">
-                {isAudio ? <audio src={url.video} controls /> : <video src={url.video} poster={url.poster} controls playsInline preload="metadata" />}
+                {isAudio ? <audio src={url.video} controls /> : (
+                  <button className="intro-poster" onClick={(e) => play(e.currentTarget)} aria-label="Play video resume">
+                    {url.poster ? <img src={url.poster} alt="" /> : <video src={url.video} muted playsInline preload="metadata" />}
+                    <span className="intro-foot"><span className="intro-play"><Play size={21} fill="currentColor" aria-hidden /></span><strong>Video resume</strong><time>{length(video.duration)}</time></span>
+                  </button>
+                )}
                 <div className="intro-actions">
                   <button onClick={() => start()}><Pencil size={15} aria-hidden />{hasDraft ? 'Edit' : 'Record a video'}</button>
                   <button onClick={remove}><Trash2 size={15} aria-hidden />Delete</button>
@@ -141,11 +228,24 @@ export function ProfilePage() {
         </div>
       </main>
 
-      {open && <VideoResumeStudio profile={{ name: 'Kushagra', role: 'Product Manager' }} upload={upload} target={() => intro.current} onSave={save}
+      {open && <VideoResumeStudio profile={PROFILE} guide={GUIDE} upload={upload} target={() => intro.current} onSave={save}
         onClose={() => { setOpen(false); setTimeout(() => { refresh(); opener.current?.focus({ preventScroll: true }); }, 150); }} />}
+      {watch && video && url && <ResumePlayer ref={player} profile={PROFILE} video={video} src={url.video} poster={url.poster} origin={watch.origin}
+        detached={!tour.following} onFollow={tour.follow} onCue={tour.onCue} onTick={tour.onTick} onClose={stop} />}
     </div>
   );
 }
 
+const length = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const state = (i: number, step: number) => (step < 0 || i > step ? undefined : i === step ? 'now' : 'done');
+
+/** Text whose [[phrases]] get selected one by one, like someone dragging a cursor over them. */
+function Phrases({ text, step }: { text: string; step: number }) {
+  return markPhrases(text).split(/\[\[|\]\]/).map((t, i) => (i % 2 ? <span key={i} className="sel" data-s={state((i - 1) / 2, step)}>{t}</span> : t));
+}
+
+const Mark = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L21 21L12 16.5L3 21Z" fill="currentColor" /></svg>;
+const GitHub = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" /></svg>;
+const LinkedIn = () => <svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="3" fill="#2a6fb5" /><path fill="#fff" d="M4 9.200h3.200V20H4zM5.600 4a1.850 1.850 0 110 3.700 1.850 1.850 0 010-3.700zM9.300 9.200h3v1.500c.5-.9 1.600-1.800 3.300-1.800 3.400 0 4 2.200 4 5V20h-3.200v-5.400c0-1.300 0-2.900-1.800-2.900s-2.100 1.400-2.100 2.800V20H9.300z" /></svg>;
 const Verified = () => <svg className="verified" viewBox="0 0 24 24" aria-label="Verified"><path fill="#3a84e9" d="M12 1l2.6 2 3.3-.3 1.2 3 2.9 1.6-.6 3.2L23 13l-2 2.6.2 3.3-3.1 1.1-1.7 2.8-3.2-.7L10.400 23.500l-2.500-2.200-3.300 0-.9-3.200L1 16.200l.9-3.200L1 9.800l2.700-1.900.9-3.200 3.300 0L10.400 2.400Z" /><path d="M7.500 12.300l3 3 6-6.300" fill="none" stroke="#0e0e0e" strokeWidth="2.400" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 const Spark = () => <svg className="spark" viewBox="0 0 60 60" aria-hidden="true"><path fill="#cda53a" d="M24 8Q27 30 47 34Q27 38 24 58Q21 38 1 34Q21 30 24 8ZM48 2Q49.500 11 58 13Q49.500 15 48 24Q46.500 15 38 13Q46.500 11 48 2ZM50 42Q51 49 58 50.500Q51 52 50 59Q49 52 42 50.500Q49 49 50 42Z" /></svg>;

@@ -13,6 +13,10 @@ export interface Clip {
   questionId: string;
   tag: string;
   question: string;
+  /** Profile section this clip talks about. null = none. */
+  focus?: string | null;
+  /** When each talking point began, in seconds into the recording. */
+  cues?: number[];
   blob: Blob;
   duration: number;
   trimIn: number;
@@ -57,10 +61,23 @@ export interface Edit {
   nameTag: boolean;
 }
 
+export interface Chapter {
+  start: number;
+  end: number;
+  focus: string | null;
+  tag: string;
+  question: string;
+  /** When each talking point begins, in seconds into this chapter. */
+  cues?: number[];
+  /** Face centre and width as fractions of the frame, so the round player can centre on it. */
+  face?: { x: number; y: number; w: number };
+}
+
 export interface FinishedVideo {
   blob: Blob;
   poster: Blob | null;
   duration: number;
+  chapters?: Chapter[];
 }
 
 export const emptyEdit: Edit = {

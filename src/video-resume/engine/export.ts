@@ -1,5 +1,8 @@
 import { Compositor } from './compositor';
 import { Player, totalLength } from './player';
+import { chaptersOf } from '../chapters';
+import { faceFinder } from './faces';
+import { fastExport } from './fastExport';
 import type { Clip, Edit, FinishedVideo, Profile } from '../types';
 
 const pick = (types: string[]) => types.find((t) => MediaRecorder.isTypeSupported(t));
@@ -9,8 +12,24 @@ export const takeType = () => pick(['video/webm;codecs=vp9,opus', 'video/webm;co
 /** Final video: MP4 first, because recruiters open it anywhere. */
 const finalType = () => pick(['video/mp4;codecs=avc1.42E028,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']);
 
-/** Renders in real time by playing the edit into a recorder. Pauses itself if the tab is hidden. */
+/** Fast where the browser can encode directly, otherwise in real time. `slow` says which one is running. */
 export async function exportVideo(
+  canvas: HTMLCanvasElement, clips: Clip[], edit: Edit, profile: Profile,
+  onProgress: (p: number, slow: boolean) => void, signal: AbortSignal,
+): Promise<FinishedVideo> {
+  try {
+    const video = await fastExport(canvas, clips, edit, profile, (p) => onProgress(p, false), signal);
+    if (video) return video;
+  } catch (e) {
+    if (signal.aborted) throw e;
+    console.warn('Fast export failed, recording in real time instead', e);
+  }
+  onProgress(0, true);
+  return recordExport(canvas, clips, edit, profile, (p) => onProgress(p, true), signal);
+}
+
+/** Plays the edit into a recorder. Pauses itself if the tab is hidden. */
+async function recordExport(
   canvas: HTMLCanvasElement, clips: Clip[], edit: Edit, profile: Profile,
   onProgress: (p: number) => void, signal: AbortSignal,
 ): Promise<FinishedVideo> {
@@ -29,6 +48,8 @@ export async function exportVideo(
     signal.throwIfAborted();
 
     const duration = totalLength(clips);
+    const chapters = chaptersOf(clips);
+    const findFace = await faceFinder(canvas, chapters);
     const stream = canvas.captureStream(30);
     out.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
     // 4 Mbps keeps a full 3-minute video under the 100 MB profile limit.
@@ -46,6 +67,7 @@ export async function exportVideo(
       player.onEnd = stop;
       player.onTime = (t) => {
         onProgress(Math.min(1, t / duration));
+        findFace(t);
         if (!posterAsked && t > Math.min(4, duration * 0.5)) {
           posterAsked = true;
           canvas.toBlob((b) => { poster = b; }, 'image/jpeg', 0.85);
@@ -59,7 +81,7 @@ export async function exportVideo(
       rec.start(1000);
       void player.play();
     });
-    return { blob: new Blob(parts, { type: rec.mimeType.split(';')[0] }), poster, duration };
+    return { blob: new Blob(parts, { type: rec.mimeType.split(';')[0] }), poster, duration, chapters };
   } finally {
     if (onVisible) document.removeEventListener('visibilitychange', onVisible);
     player.destroy();

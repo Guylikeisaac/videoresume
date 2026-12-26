@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Ban, Captions, ChevronLeft, ChevronRight, Droplets, Film, ImagePlus, Layers, Plus, RotateCcw, ScanFace, SmilePlus, SwatchBook, Trash2, Undo2, Upload, Wallpaper,
+  Ban, Captions, ChevronLeft, ChevronRight, Droplets, Film, ImagePlus, Layers, Plus, RotateCcw, ScanFace, Scissors, SmilePlus, SwatchBook, Trash2, Undo2, Upload, Wallpaper,
 } from 'lucide-react';
 import { SCENES, sceneThumb } from './data/backgrounds';
 import { LOOKS } from './data/looks';
 import { STICKERS, stickerImage, type StickerDef } from './data/stickers';
+import { focusOf } from './chapters';
 import { clamp, clock, uid, type Background, type Clip, type Edit, type Motion, type Sticker, type TitleStyle } from './types';
 
 interface Props {
   clips: Clip[];
   currentClip: number;
+  focuses: [id: string, label: string][];
+  /** Playhead position in the whole video. */
+  time: number;
   edit: Edit;
   selected: string | null;
   effects: 'ready' | 'loading' | 'error';
@@ -224,15 +228,21 @@ function Looks({ edit, onEdit }: Props) {
   );
 }
 
-function Clips({ clips, currentClip, onClips, onRetake, onAddClip, onUploadClip }: Props) {
+function Clips({ clips, currentClip, focuses, time, onClips, onRetake, onAddClip, onUploadClip }: Props) {
   const patch = (i: number, c: Partial<Clip>, at: number) => onClips(clips.map((k, j) => (j === i ? { ...k, ...c } : k)), { index: i, at });
   const swap = (i: number, d: number) => {
     const next = [...clips];
     [next[i], next[i + d]] = [next[i + d], next[i]];
     onClips(next);
   };
+  const now = clips[currentClip];
+  const cut = now ? now.trimIn + time - clips.slice(0, currentClip).reduce((n, c) => n + c.trimOut - c.trimIn, 0) : 0;
+  const canCut = !!now && cut - now.trimIn > 0.5 && now.trimOut - cut > 0.5;
+  // Both halves share the recording, so either can be trimmed back out again.
+  const split = () => onClips(clips.flatMap((c, i) => (i === currentClip ? [{ ...c, trimOut: cut }, { ...c, id: uid(), questionId: 'part-' + uid(), question: '', trimIn: cut }] : [c])));
   return (
     <>
+      <p className="vr-note">Pick what each clip talks about. That part of your profile lights up while it plays.</p>
       <ol className="vr-clips">
         {clips.map((c, i) => (
           <li key={c.id} data-current={i === currentClip || undefined}>
@@ -243,6 +253,12 @@ function Clips({ clips, currentClip, onClips, onRetake, onAddClip, onUploadClip 
               {c.question && <button className="vr-icon" aria-label={`Record ${c.tag} again`} onClick={() => onRetake(c)}><RotateCcw size={16} /></button>}
               <button className="vr-icon" aria-label={`Delete ${c.tag}`} onClick={() => onClips(clips.filter((k) => k.id !== c.id))}><Trash2 size={16} /></button>
             </div>
+            <label className="vr-focus"><span>Highlights</span>
+              <select aria-label={`Profile section for ${c.tag}`} value={focusOf(c) ?? ''} onChange={(e) => onClips(clips.map((k) => (k.id === c.id ? { ...k, focus: e.target.value || null, cues: undefined } : k)))}>
+                {[...focuses, ...(focusOf(c) && !focuses.some(([id]) => id === focusOf(c)) ? [[focusOf(c)!, c.tag]] : [])].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                <option value="">Nothing</option>
+              </select>
+            </label>
             <div className="vr-trim" style={{ '--a': c.trimIn / c.duration, '--b': c.trimOut / c.duration } as React.CSSProperties}>
               <input type="range" aria-label={`Start of ${c.tag}`} min={0} max={c.duration} step={0.1} value={c.trimIn} onChange={(e) => { const v = clamp(+e.target.value, 0, c.trimOut - 0.5); patch(i, { trimIn: v }, 0); }} />
               <input type="range" aria-label={`End of ${c.tag}`} min={0} max={c.duration} step={0.1} value={c.trimOut} onChange={(e) => { const v = clamp(+e.target.value, c.trimIn + 0.5, c.duration); patch(i, { trimOut: v }, v - c.trimIn - 0.1); }} />
@@ -250,6 +266,7 @@ function Clips({ clips, currentClip, onClips, onRetake, onAddClip, onUploadClip 
           </li>
         ))}
       </ol>
+      <button className="vr-btn" onClick={split} disabled={!canCut}><Scissors size={16} aria-hidden />Split at playhead</button>
       <div className="vr-row2">
         <button className="vr-btn" onClick={onAddClip}><Plus size={16} aria-hidden />Answer another</button>
         <FileButton accept="video/mp4,video/webm,video/quicktime" onFile={onUploadClip} className="vr-btn"><Upload size={16} aria-hidden />Upload a clip</FileButton>
