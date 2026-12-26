@@ -1,6 +1,6 @@
 export const W = 720;
 export const H = 1280;
-export const CLIP_LIMIT = 30;
+export const CLIP_LIMIT = 15;
 export const TOTAL_LIMIT = 180;
 
 export interface Profile {

@@ -438,7 +438,7 @@ export function VideoResumeStudio({ profile, guide, upload, target, onSave, onCl
       <div className="vr-hello" data-on={phase === 'prime' || undefined}>
         <span className="vr-hello-ring"><Video size={30} aria-hidden /></span>
         <h2>Lights, camera, {profile.name}.</h2>
-        <p>{QUESTIONS.length} questions from your own profile. Up to 30 seconds each, 3 minutes in total. Skip any you like.</p>
+        <p>{QUESTIONS.length} questions from your own profile. {CLIP_LIMIT} seconds each, so it’s quick. Skip any you like.</p>
         {error ? <p className="vr-error" role="alert">{error}</p> : <p className="vr-fine">Your video stays on this device until you add it to your profile.</p>}
       </div>
     );

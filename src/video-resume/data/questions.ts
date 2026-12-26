@@ -56,7 +56,7 @@ export function markPhrases(text: string, max = 3): string {
 export const phrasesOf = (text: string) => [...markPhrases(text).matchAll(/\[\[(.+?)\]\]/g)].map((m) => m[1]);
 
 const upper = (s: string) => s[0].toUpperCase() + s.slice(1);
-const points = (phrases: string[], extra: string[]) => [...phrases.map(upper), ...extra.slice(Math.min(extra.length, phrases.length))];
+const points = (phrases: string[], extra: string[]) => [...phrases.map(upper), ...extra.slice(Math.min(extra.length, phrases.length))].slice(0, 3);
 /** The phrase most worth asking about: one with a number in it, or the first. */
 const headline = (phrases: string[]) => phrases.find((p) => /\d/.test(p)) ?? phrases[0];
 
@@ -66,6 +66,7 @@ export function buildGuide(p: ProfileFacts): Guide {
   const about = headline(phrasesOf(p.about));
   const aboutSource = p.about ? { title: 'About Me', text: markPhrases(p.about) } : undefined;
   const skillSource = { title: 'Skills', text: p.skills.map((s) => `[[${s}]]`).join('  ') };
+  const topSkills = p.skills.slice(0, 3);
   const intro = ['Your name and what you do', 'What you are working on now', 'One thing people remember you for'];
   questions.push({ id: 'about', tag: 'About', prompts: [
     ...(about ? [{ focus: 'about', text: `Your profile says “${about}”. What’s the story behind that?`, hints: intro, key: about, source: aboutSource }] : []),
@@ -73,8 +74,8 @@ export function buildGuide(p: ProfileFacts): Guide {
   ] });
 
   if (p.skills.length) questions.push({ id: 'skills', tag: 'Skills', prompts: [
-    { focus: 'skills', text: p.skills.length > 1 ? `You list ${p.skillCount} skills. Where have you used these?` : `Where have you used ${p.skills[0]}?`, hints: p.skills, key: p.skills.length > 1 ? `${p.skillCount} skills` : p.skills[0], source: skillSource },
-    { focus: 'skills', text: `How good are you at ${p.skills[0]}, really?`, hints: p.skills, key: p.skills[0], source: skillSource },
+    { focus: 'skills', text: p.skills.length > 1 ? `You list ${p.skillCount} skills. Where have you used these?` : `Where have you used ${p.skills[0]}?`, hints: topSkills, key: p.skills.length > 1 ? `${p.skillCount} skills` : p.skills[0], source: skillSource },
+    { focus: 'skills', text: `How good are you at ${p.skills[0]}, really?`, hints: topSkills, key: p.skills[0], source: skillSource },
   ] });
 
   // Two roles and two projects get their own question. The rest are one tap away on "Ask me something else".

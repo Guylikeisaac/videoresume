@@ -132,7 +132,7 @@ export function ProfilePage() {
             <p className="about"><Phrases text={ABOUT} step={step('about')} /></p>
             <button className="make" onClick={() => start()}>
               <span className="mini" aria-hidden="true"><i /><Video size={17} /></span>
-              <span><strong>{label}</strong><small>{hasDraft ? 'Your clips are saved on this device' : `${GUIDE.questions.length} questions from your own profile, under 3 minutes.`}</small></span>
+              <span><strong>{label}</strong><small>{hasDraft ? 'Your clips are saved on this device' : `${GUIDE.questions.length} questions from your own profile, 15 seconds each.`}</small></span>
               <em>{hasDraft ? 'Open' : 'Start'}</em>
             </button>
           </section>
